@@ -12,22 +12,36 @@ import {
 export class UserService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async createUserUnifyed(data: Prisma.UserCreateInput) {
+    const result = await this.prisma.user.create({ data });
+
+    if (!result) return null;
+
+    const { updatedAt, googleId, password: pass, ...rest } = result;
+
+    return new UserResponseDto(rest);
+  }
+
   async create(data: CreateUserDto): Promise<UserResponseDto | null> {
     const { password } = data;
+
     if (!password) return null;
+
     data.password = await bcrypt.hash(password, 10);
-    const result = await this.prisma.user.create({ data });
-    if (result) return new UserResponseDto(result);
-    return null;
+
+    return this.createUserUnifyed(data);
   }
 
   async googleCreate(
     data: CreateUserGoogleDto,
   ): Promise<UserResponseDto | null> {
     const { googleId } = data;
+
     if (!googleId) return null;
+
     data.googleId = await bcrypt.hash(googleId, 10);
-    return this.prisma.user.create({ data });
+
+    return this.createUserUnifyed(data);
   }
 
   async findOne(where: Prisma.UserWhereUniqueInput) {
