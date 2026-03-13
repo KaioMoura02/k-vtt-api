@@ -1,0 +1,270 @@
+// VTT Platform - Prisma Schema
+// Virtual Tabletop para RPG Online
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ─────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────
+
+enum GridType {
+  SQUARE
+  HEX_POINTY
+  HEX_FLAT
+  NONE
+}
+
+enum MessageType {
+  TEXT
+  ROLL
+  SECRET_ROLL
+  EMOTE
+  DESCRIPTION
+  SYSTEM
+}
+
+enum InviteStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+// ─────────────────────────────────────────
+// USER
+// ─────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  avatarUrl    String?
+  password     String?
+  googleId     String?  @unique
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedTables  Table[]
+  memberships  TableMember[]
+  tokens       Token[]
+  chatMessages ChatMessage[]
+  usedInvites  TableMember[] @relation("InviteUsed")
+}
+
+// ─────────────────────────────────────────
+// TABLE (Mesa)
+// ─────────────────────────────────────────
+
+model Table {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  thumbnail   String?
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Cena ativa no momento
+  activeSceneId String? @unique
+
+  owner        User          @relation(fields: [ownerId], references: [id])
+  activeScene  Scene?        @relation("ActiveScene", fields: [activeSceneId], references: [id])
+  members      TableMember[]
+  scenes       Scene[]
+  invites      Invite[]
+  chatMessages ChatMessage[]
+  musicQueue   MusicTrack[]
+
+  // Plugin de sistema RPG selecionado para a mesa
+  rpgSystem String?
+}
+
+// ─────────────────────────────────────────
+// TABLE MEMBER
+// ─────────────────────────────────────────
+
+model TableMember {
+  id       String   @id @default(cuid())
+  tableId  String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  // Referência ao convite utilizado para entrar
+  inviteId String?
+
+  table  Table   @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  user   User    @relation(fields: [userId], references: [id])
+  invite Invite? @relation(fields: [inviteId], references: [id])
+
+  // Cor personalizada do jogador no chat/mapa
+  color String?
+
+  usedByUser User? @relation("InviteUsed", fields: [userId], references: [id])
+
+  @@unique([tableId, userId])
+}
+
+// ─────────────────────────────────────────
+// INVITE (Convite)
+// ─────────────────────────────────────────
+
+model Invite {
+  id        String       @id @default(cuid())
+  code      String       @unique @default(cuid())
+  tableId   String
+  status    InviteStatus @default(ACTIVE)
+  expiresAt DateTime?
+  createdAt DateTime     @default(now())
+
+  table  Table         @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  usedBy TableMember[]
+}
+
+// ─────────────────────────────────────────
+// SCENE (Cena / Mapa)
+// ─────────────────────────────────────────
+
+model Scene {
+  id          String   @id @default(cuid())
+  name        String
+  mapImageUrl String?
+  gridType    GridType @default(SQUARE)
+  gridSize    Int      @default(50)
+  fogOfWar    Boolean  @default(false)
+  order       Int      @default(0)
+  tableId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Trilha sonora padrão da cena
+  defaultMusicUrl String?
+
+  table  Table   @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tokens Token[]
+
+  // Relação inversa de activeScene em Table
+  activeForTable Table? @relation("ActiveScene")
+}
+
+// ─────────────────────────────────────────
+// TOKEN
+// ─────────────────────────────────────────
+
+model Token {
+  id       String  @id @default(cuid())
+  name     String
+  imageUrl String?
+
+  // Posição no mapa
+  x Float @default(0)
+  y Float @default(0)
+
+  // Status bars
+  hp      Int @default(100)
+  hpMax   Int @default(100)
+  mp      Int @default(50)
+  mpMax   Int @default(50)
+  defense Int @default(10)
+
+  // Tamanho relativo em células do grid (1 = 1 célula)
+  size Float @default(1)
+
+  isNpc   Boolean @default(false)
+  visible Boolean @default(true)
+
+  sceneId String
+  ownerId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  scene Scene @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  owner User? @relation(fields: [ownerId], references: [id])
+
+  // Condições de status (ex: envenenado, atordoado)
+  conditions TokenCondition[]
+}
+
+// ─────────────────────────────────────────
+// TOKEN CONDITION (Status)
+// ─────────────────────────────────────────
+
+model TokenCondition {
+  id      String  @id @default(cuid())
+  tokenId String
+  label   String // Ex: "Envenenado", "Atordoado", "Caído"
+  iconUrl String?
+
+  token Token @relation(fields: [tokenId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────
+// CHAT MESSAGE
+// ─────────────────────────────────────────
+
+model ChatMessage {
+  id        String      @id @default(cuid())
+  content   String
+  type      MessageType @default(TEXT)
+  tableId   String
+  authorId  String
+  createdAt DateTime    @default(now())
+
+  table    Table     @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  author   User      @relation(fields: [authorId], references: [id])
+  diceRoll DiceRoll?
+}
+
+// ─────────────────────────────────────────
+// DICE ROLL
+// ─────────────────────────────────────────
+
+model DiceRoll {
+  id         String   @id @default(cuid())
+  expression String // Ex: "2d6+5"
+  results    Json // Ex: [{"die":6,"value":4},{"die":6,"value":3}]
+  modifier   Int      @default(0)
+  total      Int
+  isSecret   Boolean  @default(false)
+  messageId  String   @unique
+  createdAt  DateTime @default(now())
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────
+// MUSIC TRACK
+// ─────────────────────────────────────────
+
+model MusicTrack {
+  id        String   @id @default(cuid())
+  tableId   String
+  url       String
+  title     String?
+  provider  String? // "youtube" | "soundcloud" | "direct"
+  duration  Int? // segundos (quando disponível)
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+
+  table Table @relation(fields: [tableId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────
+// REFRESH TOKEN
+// ─────────────────────────────────────────
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  // Invalida tokens anteriores em rotação
+  revoked Boolean @default(false)
+}
